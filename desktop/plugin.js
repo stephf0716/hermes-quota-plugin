@@ -364,6 +364,37 @@ function setPaneDetail(mode) {
 	setStored(PANE_DETAIL_KEY, mode, paneDetailAtom);
 }
 
+// quotaDisplay: 'left' shows remaining capacity (100 − used); 'used' shows
+// consumption, like the vendors' own usage pages. Display only: ranking,
+// tones, thresholds and alerts always stay on remaining capacity.
+const QUOTA_DISPLAY_KEY = "quotaDisplay";
+const QUOTA_DISPLAY_DEFAULT = "left";
+
+const quotaDisplayAtom = atom(QUOTA_DISPLAY_DEFAULT);
+
+function applyStoredQuotaDisplay() {
+	applyStored(QUOTA_DISPLAY_KEY, quotaDisplayAtom, ["left", "used"], QUOTA_DISPLAY_DEFAULT);
+}
+
+function setQuotaDisplay(mode) {
+	setStored(QUOTA_DISPLAY_KEY, mode, quotaDisplayAtom);
+}
+
+function showingUsed() {
+	return quotaDisplayAtom.get() === "used";
+}
+
+/** A remaining % turned into the number the user chose to see (null stays null). */
+function shownPct(remaining) {
+	if (remaining == null) return null;
+	return showingUsed() ? Math.max(0, Math.min(100, Math.round(100 - remaining))) : remaining;
+}
+
+/** "62% left" / "38% used" around an already formatted value. */
+function valueWord(text) {
+	return tr(showingUsed() ? "valueUsed" : "valueLeft", text);
+}
+
 // refreshInterval: statusbar/pane poll cadence in seconds (persisted as number).
 const REFRESH_INTERVAL_KEY = "refreshInterval";
 const REFRESH_INTERVAL_DEFAULT = 600;
@@ -405,6 +436,7 @@ function applyStoredAll() {
 	applyStoredSurfaceVisibility();
 	applyStoredStatusbarMode();
 	applyStoredPaneDetail();
+	applyStoredQuotaDisplay();
 	applyStoredRefreshInterval();
 	applyStoredDisabledProviders();
 	applyStoredMonitor();
@@ -1403,6 +1435,7 @@ function QuotaTip({ label, children }) {
 // ---- single worst chip (worst mode) ---------------------------------------
 
 function QuotaChipWithBar() {
+	useValue(quotaDisplayAtom); // re-render on a left/used switch
 	const { data, isError, isPlaceholderData } = useQuota();
 	// Formatters follow the payload's configured timezone.
 	noteDataTimeZone(data);
@@ -1439,7 +1472,7 @@ function QuotaChipWithBar() {
 	const alert = mergeChipAlerts(providers.filter(([pid]) => isProviderEnabled(pid)).map(([pid, p]) => alerts(pid, p)));
 	const tone = toneForRemaining(worst);
 	const tip = makeWorstTip(worstLabel, worst, data && data.providers, stale, special);
-	const valueText = worstLabel + " " + (worstProvider?.display_accounts ? codexValue(worst) : fmtPct(worst));
+	const valueText = worstLabel + " " + (worstProvider?.display_accounts ? codexValue(worst) : fmtPct(shownPct(worst)));
 	const button = jsxs("button", {
 		type: "button",
 		"aria-label": valueText + chipAlertAria(alert) + " · " + tr("chipQuotaOpen"),
@@ -1447,7 +1480,7 @@ function QuotaChipWithBar() {
 			"qm-sb-chip inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded cursor-pointer hover:bg-(--chrome-action-hover) transition-colors",
 		style: CHIP_NOWRAP,
 		children: [
-			jsx(Ring, { value: worst, tone, size: 13, stroke: 2, label: fmtPct(worst) }),
+			jsx(Ring, { value: shownPct(worst), tone, size: 13, stroke: 2, label: fmtPct(shownPct(worst)) }),
 			jsx("span", {
 				className: "text-[0.6875rem] text-(--ui-text-secondary)",
 				children: valueText,
@@ -1487,7 +1520,11 @@ function codexRemaining(account) {
 }
 
 function codexValue(remaining) {
-	return remaining == null ? tr("valueUnknown") : remaining === 0 ? tr("credLocked") : remaining < 1 ? `<${fmtPct(1)}` : fmtPct(Math.round(remaining));
+	if (remaining == null) return tr("valueUnknown");
+	if (remaining === 0) return tr("credLocked");
+	// Under 1% left is never rounded to a misleading 0% left / 100% used.
+	if (showingUsed()) return remaining < 1 ? `>${fmtPct(99)}` : fmtPct(shownPct(Math.round(remaining)));
+	return remaining < 1 ? `<${fmtPct(1)}` : fmtPct(Math.round(remaining));
 }
 
 function useCodexStale(data, untrusted = false) {
@@ -1537,7 +1574,7 @@ function codexAccountsTip(provider, special) {
 		const remaining = codexRemaining(account);
 		const marker = index === provider.display_selected_index ? "●" : "○";
 		const error = account.unavailable_reason ? ` · ${account.unavailable_reason}` : "";
-		const value = remaining > 0 ? tr("valueLeft", codexValue(remaining)) : codexValue(remaining);
+		const value = remaining > 0 ? valueWord(codexValue(remaining)) : codexValue(remaining);
 		const planText = account.plan ? ` · ${account.plan}` : "";
 		lines.push(`${marker} ${account.account_label || tr("accountN", index + 1)}${planText} · ${value}${provider.display_stale ? ` · ${tr("stale")}` : ""}${error}`);
 		// Keep historical/model-specific details in the pane, not in this summary.
@@ -1545,7 +1582,7 @@ function codexAccountsTip(provider, special) {
 		const windows = asWindowList(account.windows).filter((w) => ["Session", "Weekly"].includes(w.label));
 		for (const w of windows) {
 			const r = codexRemaining({ windows: [w] });
-			const value = r > 0 ? tr("valueLeft", codexValue(r)) : codexValue(r);
+			const value = r > 0 ? valueWord(codexValue(r)) : codexValue(r);
 			const countdown = relativeCountdown(w.reset_at);
 			const reset = countdown === tr("resetting") ? countdown : countdown ? tr("popoverReset", countdown) : "";
 			// A single window already has its remaining value in the account line.
@@ -1558,11 +1595,12 @@ function codexAccountsTip(provider, special) {
 }
 
 function ProviderChip({ pid, provider, alert = null, special = null }) {
+	useValue(quotaDisplayAtom); // re-render on a left/used switch
 	const cachedRemaining = provider?.display_stale ? provider.display_cached_remaining : provider?.display_remaining;
 	const r = provider && provider.unavailable_reason ? null : provider?.display_accounts ? cachedRemaining : worstWindow(provider);
 	const staleValue = Boolean(provider?.display_accounts && provider.display_stale && r != null);
 	const facts = accountFacts(provider);
-	const value = provider?.display_accounts ? codexValue(r) : provider && provider.unavailable_reason ? tr("valueUnavailable") : r != null ? fmtPct(r) : facts.balances.length ? facts.balances.map((b) => balanceText(b)).join(" · ") : facts.available === true ? tr("valueAvailable") : facts.available === false ? tr("valueUnavailable") : "—";
+	const value = provider?.display_accounts ? codexValue(r) : provider && provider.unavailable_reason ? tr("valueUnavailable") : r != null ? fmtPct(shownPct(r)) : facts.balances.length ? facts.balances.map((b) => balanceText(b)).join(" · ") : facts.available === true ? tr("valueAvailable") : facts.available === false ? tr("valueUnavailable") : "—";
 	const tone = provider?.display_accounts ? (provider.display_stale ? "muted" : toneForRemaining(r)) : providerTone(provider);
 	const dot = toneColor(tone);
 	const label = providerDisplayName(pid, provider);
@@ -1581,7 +1619,7 @@ function ProviderChip({ pid, provider, alert = null, special = null }) {
 				// A percentage gets Agent Bar's mini ring; balance/availability-only
 				// providers keep the plain dot.
 				r != null
-					? jsx(Ring, { value: r, tone, size: 13, stroke: 2, label: fmtPct(r) })
+					? jsx(Ring, { value: shownPct(r), tone, size: 13, stroke: 2, label: fmtPct(shownPct(r)) })
 					: jsx("span", { className: "inline-block h-1.5 w-1.5 rounded-full", style: { background: dot } }),
 				jsx("span", { children: label }),
 				jsx("span", { className: "tabular-nums", style: staleValue ? { textDecoration: "line-through" } : undefined, children: value }),
@@ -1619,6 +1657,7 @@ function limitingWindow(pid, provider) {
 // Every account stays reachable from the quota popover; nothing is selected.
 // The cell never wraps — it stays a single compact line.
 function ProviderGroupChip({ base, entries, alert = null, special }) {
+	useValue(quotaDisplayAtom); // re-render on a left/used switch
 	const name = providerMeta(base).name;
 	const baseTip = providerGroupTip(entries);
 	const tip = special ? `${baseTip}\n\n${specialTipLines(special).join("\n")}` : baseTip;
@@ -1631,7 +1670,7 @@ function ProviderGroupChip({ base, entries, alert = null, special }) {
 		}
 	}
 	const more = entries.length - 1;
-	const value = limit ? fmtPct(limit.r) : tr("valueUnknown");
+	const value = limit ? fmtPct(shownPct(limit.r)) : tr("valueUnknown");
 	const summary = limit ? `${limit.account} · ${limit.label} ${value}` : value;
 	const button = jsxs(
 		"button",
@@ -1669,7 +1708,7 @@ function ProviderGroupChip({ base, entries, alert = null, special }) {
 
 // Keep other providers' window details; Codex uses its compact account summary.
 function makeWorstTip(worstLabel, worst, providersObj, stale = false, special = null) {
-	if (!providersObj) return tr("chipTip", worst, worstLabel, "");
+	if (!providersObj) return tr(showingUsed() ? "chipTipUsed" : "chipTip", shownPct(worst), worstLabel, "");
 	const blocks = [];
 	let hasCodex = false;
 	for (const [pid, p] of statusEntries(providersObj, stale)) {
@@ -1678,7 +1717,7 @@ function makeWorstTip(worstLabel, worst, providersObj, stale = false, special = 
 		const lines = p?.display_accounts ? [makeProviderTip(pid, p)] : providerWindowLines(pid, p);
 		if (lines.length) blocks.push(lines.join("\n"));
 	}
-	if (blocks.length === 0) return tr("chipTip", worst, worstLabel, "");
+	if (blocks.length === 0) return tr(showingUsed() ? "chipTipUsed" : "chipTip", shownPct(worst), worstLabel, "");
 	const suffix = hasCodex && special ? `\n\n${specialTipLines(special).join("\n")}` : "";
 	if (hasCodex && blocks.length === 1) return blocks[0] + suffix;
 
@@ -1732,13 +1771,14 @@ function providerWindowLines(pid, provider) {
 		const r = remainingPct(w);
 		const reset = w.reset_at ? formatReset(w.reset_at, "relative") : "";
 		out.push(
-			`  ${w.label || tr("windowFallback")} · ${r == null ? "—" : tr("valueLeft", fmtPct(r))}${reset ? ` · ${tr("resetsAt", reset)}` : ""}`,
+			`  ${w.label || tr("windowFallback")} · ${r == null ? "—" : valueWord(fmtPct(shownPct(r)))}${reset ? ` · ${tr("resetsAt", reset)}` : ""}`,
 		);
 	}
 	return out;
 }
 
 function StatusBar() {
+	useValue(quotaDisplayAtom); // re-render on a left/used switch
 	const showStatusBar = useValue(showStatusBarAtom);
 	const mode = useValue(statusbarModeAtom);
 	const { data, isError, isPlaceholderData } = useQuota();
@@ -2084,6 +2124,7 @@ function WindowBar({ r, tone }) {
 }
 
 function WindowTile({ w, resetFormat }) {
+	useValue(quotaDisplayAtom); // re-render on a left/used switch
 	const t = useQT();
 	const r = remainingPct(w);
 	const tone = toneForRemaining(r);
@@ -2093,15 +2134,15 @@ function WindowTile({ w, resetFormat }) {
 	return jsxs("div", {
 		"data-window": label,
 		"data-window-bar": r,
-		title: [label, r == null ? "—" : `${fmtPct(r)} ${t("left")}`, full].filter(Boolean).join(" · "),
+		title: [label, r == null ? "—" : `${fmtPct(shownPct(r))} ${t(showingUsed() ? "used" : "left")}`, full].filter(Boolean).join(" · "),
 		style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", alignItems: "center", gap: "2px 8px", minWidth: 0 },
 		children: [
 			jsx("span", { style: { ...UI.meta, color: "var(--ui-text-secondary)", overflowWrap: "anywhere" }, children: label }, "label"),
 			jsx("span", {
 				style: { ...UI.num, fontSize: "0.75rem", fontWeight: 600, color: "var(--ui-text-primary)", textAlign: "end", whiteSpace: "nowrap" },
-				children: r == null ? "—" : `${fmtPct(r)} ${t("left")}`,
+				children: r == null ? "—" : `${fmtPct(shownPct(r))} ${t(showingUsed() ? "used" : "left")}`,
 			}, "value"),
-			jsx("span", { style: { gridColumn: "1 / -1" }, children: jsx(WindowBar, { r, tone }) }, "bar"),
+			jsx("span", { style: { gridColumn: "1 / -1" }, children: jsx(WindowBar, { r: shownPct(r), tone }) }, "bar"),
 			// Shown in both pane-detail modes: "% left" is hard to act on
 			// without knowing when the window refills (#77).
 			reset ? jsx("span", { "data-window-reset": "", style: { ...UI.tiny, ...UI.num, gridColumn: "1 / -1", ...UI.ellipsis }, children: reset }, "reset") : null,
@@ -2359,6 +2400,22 @@ function ResetFormatControl() {
 	});
 }
 
+function QuotaDisplayControl() {
+	const t = useQT();
+	const mode = useValue(quotaDisplayAtom);
+	return jsx(SettingRow, {
+		label: t("quotaDisplayLabel"),
+		children: jsx(SegmentedControl, {
+			value: mode,
+			onChange: (v) => setQuotaDisplay(v),
+			options: [
+				{ id: "left", label: t("quotaDisplayLeft") },
+				{ id: "used", label: t("quotaDisplayUsed") },
+			],
+		}),
+	});
+}
+
 function SdkIcon({ name, className, fallback = "•" }) {
 	const C = icons[name];
 	return C
@@ -2524,6 +2581,7 @@ function QuotaSettings() {
 				children: [
 					jsx(ShowDockedPaneControl, {}, "docked"),
 					jsx(PaneDetailControl, {}, "detail"),
+					jsx(QuotaDisplayControl, {}, "display"),
 					jsx(ResetFormatControl, {}, "reset"),
 					jsx(RefreshIntervalControl, {}, "interval"),
 				],
@@ -2549,6 +2607,7 @@ function lowestLeft(providers) {
 
 /** Agent Bar's summary strip: agent states, the tightest quota, spend today. */
 function SummaryStrip({ snapshot, providers }) {
+	useValue(quotaDisplayAtom); // re-render on a left/used switch
 	const t = useQT();
 	const counts = liveCounts(snapshot && snapshot.live);
 	const low = lowestLeft(providers);
@@ -2568,7 +2627,7 @@ function SummaryStrip({ snapshot, providers }) {
 		counts.needs_approval ? pill("approval", STATE_STYLE.needs_approval, t("chipApproval", counts.needs_approval), open) : null,
 		counts.your_turn ? pill("turn", STATE_STYLE.waiting, t("chipYourTurn", counts.your_turn), open) : null,
 		counts.stalled ? pill("stalled", STATE_STYLE.stalled, t("countStalled", counts.stalled), open) : null,
-		low ? pill("quota", toneColor(toneForRemaining(low.left)), t("summaryLowest", low.left), () => setPaneView("quota")) : null,
+		low ? pill("quota", toneColor(toneForRemaining(low.left)), (showingUsed() ? t("summaryHighestUsed", shownPct(low.left)) : t("summaryLowest", low.left)), () => setPaneView("quota")) : null,
 		today != null ? pill("cost", "var(--ui-text-secondary)", t("summaryToday", fmtUsd(today)), () => setPaneView("usage")) : null,
 	].filter(Boolean);
 	return jsx("div", {
@@ -3414,7 +3473,7 @@ function monitorNotifications(input, prev, nowSec = Date.now() / 1000) {
 	for (const hint of accountRoomHints(providers)) {
 		if (state.hint[hint.key]) continue;
 		state.hint[hint.key] = true;
-		if (on("quota")) push("hint", hint.key, tr("accountHint", hint.full, hint.used, hint.room), tr("accountHintBody", hint.window, hint.left, hint.room));
+		if (on("quota")) push("hint", hint.key, tr("accountHint", hint.full, hint.used, hint.room), tr(showingUsed() ? "accountHintBodyUsed" : "accountHintBody", hint.window, shownPct(hint.left), hint.room));
 	}
 
 	// Budget thresholds (80 / 100 %), once per day / month.
@@ -4583,7 +4642,7 @@ function AccountHints({ providers }) {
 				style: { ...UI.card, ...UI.row, alignItems: "flex-start", gap: 7, padding: "7px 10px", borderColor: tint("var(--ui-yellow)", 45), background: `color-mix(in srgb, var(--ui-yellow) 7%, var(--ui-bg-elevated))` },
 				children: [
 					jsx("span", { style: { paddingTop: 4, display: "inline-flex" }, children: jsx(Dot, { color: "var(--ui-yellow)", size: 6 }) }),
-					jsx("span", { style: { ...UI.secondary, fontSize: "0.6875rem", lineHeight: 1.4 }, children: `${t("accountHint", h.full, h.used, h.room)} — ${t("accountHintBody", h.window, h.left, h.room)}` }),
+					jsx("span", { style: { ...UI.secondary, fontSize: "0.6875rem", lineHeight: 1.4 }, children: `${t("accountHint", h.full, h.used, h.room)} — ${t(showingUsed() ? "accountHintBodyUsed" : "accountHintBody", h.window, shownPct(h.left), h.room)}` }),
 				],
 			}, h.key),
 		),
@@ -5457,6 +5516,7 @@ function ContextChip() {
 // ---- quota card ----
 
 function QuotaCardWindow({ w, nowMs }) {
+	useValue(quotaDisplayAtom); // re-render on a left/used switch
 	const t = useQT();
 	const r = remainingPct(w);
 	const tone = toneForRemaining(r);
@@ -5466,12 +5526,12 @@ function QuotaCardWindow({ w, nowMs }) {
 	return jsxs("div", {
 		"data-card-window": label,
 		"data-window-bar": r,
-		title: [label, r == null ? "—" : `${fmtPct(r)} ${t("left")}`, reset ? t("popoverReset", reset) : ""].filter(Boolean).join(" · "),
+		title: [label, r == null ? "—" : `${fmtPct(shownPct(r))} ${t(showingUsed() ? "used" : "left")}`, reset ? t("popoverReset", reset) : ""].filter(Boolean).join(" · "),
 		style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", alignItems: "center", gap: "2px 8px", minWidth: 0 },
 		children: [
 			jsx("span", { style: { ...UI.meta, color: "var(--ui-text-secondary)", ...UI.ellipsis }, children: label }, "label"),
-			jsx("span", { style: { ...UI.num, fontSize: "0.6875rem", fontWeight: 600, color: "var(--ui-text-primary)", whiteSpace: "nowrap" }, children: r == null ? "—" : fmtPct(r) }, "value"),
-			jsx("span", { style: { gridColumn: "1 / -1" }, children: jsx(WindowBar, { r, tone }) }, "bar"),
+			jsx("span", { style: { ...UI.num, fontSize: "0.6875rem", fontWeight: 600, color: "var(--ui-text-primary)", whiteSpace: "nowrap" }, children: r == null ? "—" : fmtPct(shownPct(r)) }, "value"),
+			jsx("span", { style: { gridColumn: "1 / -1" }, children: jsx(WindowBar, { r: shownPct(r), tone }) }, "bar"),
 			reset ? jsx("span", { style: { ...UI.tiny, ...UI.num, gridColumn: "1 / -1", lineHeight: 1.1 }, children: `↻ ${reset}` }, "reset") : null,
 		],
 	});
@@ -6183,16 +6243,17 @@ function createAccountsController(initial) {
 // ---- Accounts view (React) ----
 
 function AccountRing({ windows, size = 30 }) {
+	useValue(quotaDisplayAtom); // re-render on a left/used switch
 	const t = useQT();
 	const w = mostUsedWindow(windows);
 	const left = w ? Math.max(0, Math.min(100, Math.round(100 - w.used))) : null;
 	return jsx(Ring, {
-		value: left,
+		value: shownPct(left),
 		tone: toneForRemaining(left),
 		size,
 		stroke: 3,
-		label: w ? t("accountsRingLabel", w.label, left) : t("accountsRingNone"),
-		children: jsx("span", { style: { ...UI.num, fontSize: "0.5625rem", fontWeight: 650, color: left == null ? "var(--ui-text-quaternary)" : "var(--ui-text-primary)" }, children: left == null ? "—" : `${left}` }),
+		label: w ? t(showingUsed() ? "accountsRingLabelUsed" : "accountsRingLabel", w.label, shownPct(left)) : t("accountsRingNone"),
+		children: jsx("span", { style: { ...UI.num, fontSize: "0.5625rem", fontWeight: 650, color: left == null ? "var(--ui-text-quaternary)" : "var(--ui-text-primary)" }, children: left == null ? "—" : `${shownPct(left)}` }),
 	});
 }
 
@@ -6201,6 +6262,7 @@ const ACCOUNT_STATUS_COLOR = { active: "var(--ui-green)", cooldown: "var(--ui-ye
 // Layout A: every quota window of a saved account, in the pane's compact
 // bar grammar. Display only — showing an account never switches it.
 function AccountWindows({ windows }) {
+	useValue(quotaDisplayAtom); // re-render on a left/used switch
 	const t = useQT();
 	const list = asList(windows).filter((w) => w && w.label);
 	if (!list.length) return null;
@@ -6213,12 +6275,12 @@ function AccountWindows({ windows }) {
 			return jsxs("div", {
 				"data-account-window": w.label,
 				"data-window-bar": left,
-				title: left == null ? `${w.label}: —` : t("accountsRingLabel", w.label, left),
+				title: left == null ? `${w.label}: —` : t(showingUsed() ? "accountsRingLabelUsed" : "accountsRingLabel", w.label, shownPct(left)),
 				style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", alignItems: "center", gap: "1px 6px", minWidth: 0 },
 				children: [
 					jsx("span", { style: { ...UI.tiny, ...UI.ellipsis }, children: w.label }, "l"),
-					jsx("span", { style: { ...UI.tiny, ...UI.num, color: left == null ? "var(--ui-text-quaternary)" : "var(--ui-text-secondary)" }, children: left == null ? "—" : `${left}%` }, "v"),
-					jsx("span", { style: { gridColumn: "1 / -1" }, children: jsx(WindowBar, { r: left, tone: toneForRemaining(left) }) }, "b"),
+					jsx("span", { style: { ...UI.tiny, ...UI.num, color: left == null ? "var(--ui-text-quaternary)" : "var(--ui-text-secondary)" }, children: left == null ? "—" : `${shownPct(left)}%` }, "v"),
+					jsx("span", { style: { gridColumn: "1 / -1" }, children: jsx(WindowBar, { r: shownPct(left), tone: toneForRemaining(left) }) }, "b"),
 				],
 			}, `${w.label}-${i}`);
 		}),
@@ -6979,7 +7041,7 @@ function navBadge(counts, lowestLeft, t, focusCtxPct = null) {
 	if (counts.working) parts.push(t("navWorking", counts.working));
 	else if (counts.yourTurn) parts.push(t("navYourTurn", counts.yourTurn));
 	if (counts.stalled && parts.length < 2) parts.push(t("navStalled", counts.stalled));
-	if (lowestLeft != null && lowestLeft <= NAV_LOW_QUOTA_PCT) parts.push(`⚠ ${fmtPct(lowestLeft)}`);
+	if (lowestLeft != null && lowestLeft <= NAV_LOW_QUOTA_PCT) parts.push(`⚠ ${fmtPct(shownPct(lowestLeft))}`);
 	// A nearly full focused chat outranks everything but an approval; the label
 	// then stays at three parts in total ("Quota · 2 active · ctx 92%").
 	const ctxPct = finiteNumber(focusCtxPct);
@@ -7585,6 +7647,16 @@ const I18N_EN = {
 	accountN: (n) => `Account ${n}`,
 	valueUnknown: "unknown",
 	valueLeft: (v) => `${v} left`,
+	valueUsed: (v) => `${v} used`,
+	used: "used",
+	chipTipUsed: (pct, label, reset) =>
+		`Quota · highest ${pct}% used (${label})${reset ? ` · resets in ${reset}` : ""}`,
+	summaryHighestUsed: (pct) => `highest ${pct}% used`,
+	accountHintBodyUsed: (window, used, room) => `${window}: ${used}% used on ${room}`,
+	accountsRingLabelUsed: (label, used) => `${label}: ${used}% used`,
+	quotaDisplayLabel: "Show quota as",
+	quotaDisplayLeft: "Left",
+	quotaDisplayUsed: "Used",
 	stale: "stale",
 	valueUnavailable: "unavailable",
 	valueAvailable: "available",
@@ -8025,6 +8097,16 @@ const I18N_TR = {
 	accountN: (n) => `Hesap ${n}`,
 	valueUnknown: "bilinmiyor",
 	valueLeft: (v) => `${v} kaldı`,
+	valueUsed: (v) => `${v} kullanıldı`,
+	used: "kullanıldı",
+	chipTipUsed: (pct, label, reset) =>
+		`Kota · en yüksek %${pct} kullanıldı (${label})${reset ? ` · {reset} sonra sıfırlanır` : ""}`,
+	summaryHighestUsed: (pct) => `en yüksek %${pct} kullanıldı`,
+	accountHintBodyUsed: (window, used, room) => `${window}: ${room} hesabında %${used} kullanıldı`,
+	accountsRingLabelUsed: (label, used) => `${label}: %${used} kullanıldı`,
+	quotaDisplayLabel: "Kotayı göster",
+	quotaDisplayLeft: "Kalan",
+	quotaDisplayUsed: "Kullanılan",
 	stale: "eski",
 	valueUnavailable: "kullanılamıyor",
 	valueAvailable: "kullanılabilir",
@@ -8487,6 +8569,16 @@ const I18N_DE = {
 	accountN: (n) => `Konto ${n}`,
 	valueUnknown: "unbekannt",
 	valueLeft: (v) => `${v} übrig`,
+	valueUsed: (v) => `${v} genutzt`,
+	used: "genutzt",
+	chipTipUsed: (pct, label, reset) =>
+		`Kontingent · höchster Wert ${pct}\u00a0% genutzt (${label})${reset ? ` · Reset in ${reset}` : ""}`,
+	summaryHighestUsed: (pct) => `höchster Wert ${pct}\u00a0% genutzt`,
+	accountHintBodyUsed: (window, used, room) => `${window}: ${used}\u00a0% genutzt bei ${room}`,
+	accountsRingLabelUsed: (label, used) => `${label}: ${used}\u00a0% genutzt`,
+	quotaDisplayLabel: "Kontingent anzeigen als",
+	quotaDisplayLeft: "Übrig",
+	quotaDisplayUsed: "Genutzt",
 	stale: "veraltet",
 	valueUnavailable: "nicht verfügbar",
 	valueAvailable: "verfügbar",
@@ -8927,6 +9019,16 @@ const I18N_ES = {
 	accountN: (n) => `Cuenta ${n}`,
 	valueUnknown: "desconocido",
 	valueLeft: (v) => `${v} restante`,
+	valueUsed: (v) => `${v} usado`,
+	used: "usado",
+	chipTipUsed: (pct, label, reset) =>
+		`Cuota · máximo ${pct}\u00a0% usado (${label})${reset ? ` · se restablece en ${reset}` : ""}`,
+	summaryHighestUsed: (pct) => `máximo ${pct}\u00a0% usado`,
+	accountHintBodyUsed: (window, used, room) => `${window}: ${used}\u00a0% usado en ${room}`,
+	accountsRingLabelUsed: (label, used) => `${label}: ${used}\u00a0% usado`,
+	quotaDisplayLabel: "Mostrar cuota como",
+	quotaDisplayLeft: "Restante",
+	quotaDisplayUsed: "Usado",
 	stale: "desactualizado",
 	valueUnavailable: "no disponible",
 	valueAvailable: "disponible",
@@ -9367,6 +9469,16 @@ const I18N_FR = {
 	accountN: (n) => `Compte ${n}`,
 	valueUnknown: "inconnu",
 	valueLeft: (v) => `${v} restant`,
+	valueUsed: (v) => `${v} utilisé`,
+	used: "utilisé",
+	chipTipUsed: (pct, label, reset) =>
+		`Quota · maximum ${pct}\u00a0% utilisé (${label})${reset ? ` · réinitialisé dans ${reset}` : ""}`,
+	summaryHighestUsed: (pct) => `maximum ${pct}\u00a0% utilisé`,
+	accountHintBodyUsed: (window, used, room) => `${window} : ${used}\u00a0% utilisé sur ${room}`,
+	accountsRingLabelUsed: (label, used) => `${label} : ${used}\u00a0% utilisé`,
+	quotaDisplayLabel: "Afficher le quota en",
+	quotaDisplayLeft: "Restant",
+	quotaDisplayUsed: "Utilisé",
 	stale: "périmé",
 	valueUnavailable: "indisponible",
 	valueAvailable: "disponible",
@@ -9807,6 +9919,16 @@ const I18N_RU = {
 	accountN: (n) => `Аккаунт ${n}`,
 	valueUnknown: "неизвестно",
 	valueLeft: (v) => `осталось ${v}`,
+	valueUsed: (v) => `использовано ${v}`,
+	used: "использовано",
+	chipTipUsed: (pct, label, reset) =>
+		`Квоты · максимум ${pct}\u00a0% использовано (${label})${reset ? ` · сброс через ${reset}` : ""}`,
+	summaryHighestUsed: (pct) => `максимум ${pct}\u00a0% использовано`,
+	accountHintBodyUsed: (window, used, room) => `${window}: у ${room} использовано ${used}\u00a0%`,
+	accountsRingLabelUsed: (label, used) => `${label}: использовано ${used}\u00a0%`,
+	quotaDisplayLabel: "Показывать квоту как",
+	quotaDisplayLeft: "Остаток",
+	quotaDisplayUsed: "Использовано",
 	stale: "устарело",
 	valueUnavailable: "недоступно",
 	valueAvailable: "доступно",
@@ -10247,6 +10369,16 @@ const I18N_JA = {
 	accountN: (n) => `アカウント ${n}`,
 	valueUnknown: "不明",
 	valueLeft: (v) => `残り ${v}`,
+	valueUsed: (v) => `使用 ${v}`,
+	used: "使用",
+	chipTipUsed: (pct, label, reset) =>
+		`クォータ · 最大 使用 ${pct}%（${label}）${reset ? ` · {reset}後にリセット` : ""}`,
+	summaryHighestUsed: (pct) => `最大 使用 ${pct}%`,
+	accountHintBodyUsed: (window, used, room) => `${window}: ${room} は使用 ${used}%`,
+	accountsRingLabelUsed: (label, used) => `${label}: 使用 ${used}%`,
+	quotaDisplayLabel: "クォータの表示",
+	quotaDisplayLeft: "残り",
+	quotaDisplayUsed: "使用済み",
 	stale: "古いデータ",
 	valueUnavailable: "利用不可",
 	valueAvailable: "利用可",
@@ -10687,6 +10819,16 @@ const I18N_ZH = {
 	accountN: (n) => `账号 ${n}`,
 	valueUnknown: "未知",
 	valueLeft: (v) => `剩余 ${v}`,
+	valueUsed: (v) => `已用 ${v}`,
+	used: "已用",
+	chipTipUsed: (pct, label, reset) =>
+		`额度 · 最高已用 ${pct}%（${label}）${reset ? ` · {reset}后重置` : ""}`,
+	summaryHighestUsed: (pct) => `最高已用 ${pct}%`,
+	accountHintBodyUsed: (window, used, room) => `${window}：${room} 已用 ${used}%`,
+	accountsRingLabelUsed: (label, used) => `${label}：已用 ${used}%`,
+	quotaDisplayLabel: "额度显示方式",
+	quotaDisplayLeft: "剩余",
+	quotaDisplayUsed: "已用",
 	stale: "已过期",
 	valueUnavailable: "不可用",
 	valueAvailable: "可用",
@@ -11127,6 +11269,16 @@ const I18N_ZH_HANT = {
 	accountN: (n) => `帳號 ${n}`,
 	valueUnknown: "未知",
 	valueLeft: (v) => `剩餘 ${v}`,
+	valueUsed: (v) => `已用 ${v}`,
+	used: "已用",
+	chipTipUsed: (pct, label, reset) =>
+		`額度 · 最高已用 ${pct}%（${label}）${reset ? ` · {reset}後重設` : ""}`,
+	summaryHighestUsed: (pct) => `最高已用 ${pct}%`,
+	accountHintBodyUsed: (window, used, room) => `${window}：${room} 已用 ${used}%`,
+	accountsRingLabelUsed: (label, used) => `${label}：已用 ${used}%`,
+	quotaDisplayLabel: "額度顯示方式",
+	quotaDisplayLeft: "剩餘",
+	quotaDisplayUsed: "已用",
 	stale: "已過期",
 	valueUnavailable: "不可用",
 	valueAvailable: "可用",
@@ -11567,6 +11719,16 @@ const I18N_AR = {
 	accountN: (n) => `الحساب ${n}`,
 	valueUnknown: "غير معروف",
 	valueLeft: (v) => `متبقٍ ${v}`,
+	valueUsed: (v) => `مستهلك ${v}`,
+	used: "مستهلك",
+	chipTipUsed: (pct, label, reset) =>
+		`الحصة · الأعلى استهلاكًا ${pct}% (${label})${reset ? ` · تُعاد بعد ${reset}` : ""}`,
+	summaryHighestUsed: (pct) => `الأعلى: مستهلك ${pct}%`,
+	accountHintBodyUsed: (window, used, room) => `${window}: مستهلك ${used}% في ${room}`,
+	accountsRingLabelUsed: (label, used) => `${label}: مستهلك ${used}%`,
+	quotaDisplayLabel: "عرض الحصة كـ",
+	quotaDisplayLeft: "المتبقي",
+	quotaDisplayUsed: "المستهلك",
 	stale: "قديم",
 	valueUnavailable: "غير متاح",
 	valueAvailable: "متاح",
