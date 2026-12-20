@@ -2556,6 +2556,12 @@ function QuotaSettings() {
 		"data-quota-settings": true,
 		style: { ...UI.col, gap: 0, paddingBottom: 4, borderTop: "1px solid var(--ui-stroke-tertiary)" },
 		children: [
+			// Changes every number in the widget, so it sits above the groups.
+			jsx("div", {
+				"data-settings-top": true,
+				style: { borderBottom: "1px solid var(--ui-stroke-tertiary)" },
+				children: jsx(QuotaDisplayControl, {}),
+			}, "display"),
 			jsxs(SettingsCard, {
 				icon: "PanelBottom",
 				title: t("settingsGroupStatusBar"),
@@ -2581,7 +2587,6 @@ function QuotaSettings() {
 				children: [
 					jsx(ShowDockedPaneControl, {}, "docked"),
 					jsx(PaneDetailControl, {}, "detail"),
-					jsx(QuotaDisplayControl, {}, "display"),
 					jsx(ResetFormatControl, {}, "reset"),
 					jsx(RefreshIntervalControl, {}, "interval"),
 				],
