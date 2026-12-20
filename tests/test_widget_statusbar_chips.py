@@ -314,10 +314,10 @@ class QuotaCardTest(unittest.TestCase):
 class SettingsTogglesTest(unittest.TestCase):
     def test_status_bar_card_lists_every_chip_switch(self):
         s = text(run(component='settings', data=quota_payload(), monitor=snapshot())['tree'])
-        for label in ('Reset countdown and time-to-full on the quota chip',
-                      'Tokens / minute sparkline in the agents chip',
-                      'Flash the agents chip when a session needs you',
-                      'Spend-today chip'):
+        for label in ('Reset countdown when running low',
+                      'Activity sparkline in that chip',
+                      'Flash when an agent needs you',
+                      "Today's spend in status bar"):
             self.assertIn(label, s)
         tr = text(run(component='settings', data=quota_payload(), monitor=snapshot(), locale='tr')['tree'])
         self.assertIn('Bugünkü harcama çipi', tr)

@@ -286,7 +286,7 @@ class MonitorViewsTest(unittest.TestCase):
         self.assertEqual([n['props']['data-tab'] for n in tabs], ['quota', 'live', 'health', 'usage', 'kanban', 'accounts'])
         self.assertEqual([n['props']['aria-selected'] for n in tabs], [True, False, False, False, False, False])
         settings = text(run(component='settings', data=quota_payload())['tree'])
-        for expected in ('Agent monitor', 'Show working / your-turn chip', 'Burn rate, forecast and history',
+        for expected in ('Agent monitor', 'Working / your-turn chip', 'Burn rate, forecast and history',
                          'History range', 'Budget', 'Daily', 'Monthly', 'Notifications', 'Budget 80% / 100%',
                          'Agent finished — your turn', 'Failing models and locked accounts'):
             self.assertIn(expected, settings)

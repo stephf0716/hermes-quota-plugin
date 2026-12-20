@@ -149,27 +149,53 @@ class SettingsTests(unittest.TestCase):
 
     def test_every_preference_survives(self):
         s = text(run(component='settings', data=quota_payload())['tree'])
-        for label in ('Show status bar indicator', 'Status bar mode', 'Show docked quota pane', 'Pane detail',
+        for label in ('Show quota in status bar', 'Providers shown', 'Show docked quota pane', 'Detail',
                       'Reset format', 'Refresh interval', 'Enabled providers', 'Agent monitor', 'Accounts tab',
                       'History range', 'Live refresh', 'Daily', 'Monthly', 'Notifications', 'Budget 80% / 100%',
                       'Agent finished — your turn', 'Context window filling up'):
             self.assertIn(label, s)
 
-    def test_groups_order_panel_first_and_sidebar_separate(self):
+    def test_groups_order_panel_first_and_sidebar_on_top(self):
         tree = run(component='settings', data=quota_payload())['tree']
         titles = [g['props']['data-settings-card'] for g in attr(tree, 'data-settings-card')]
-        self.assertEqual(titles[:3], ['Quota panel', 'Status bar', 'Sidebar'])
+        self.assertEqual(titles[:2], ['Quota panel', 'Status bar'])
+        self.assertNotIn('Sidebar', titles)
         top = text(attr(tree, 'data-settings-top')[0])
-        self.assertIn('Show quota as', top)
-        self.assertIn('Refresh interval', top)
+        for label in ('Show quota as', 'Refresh interval', 'Status next to Quota'):
+            self.assertIn(label, top)
 
     def test_agent_chips_hidden_until_monitor_on(self):
-        chips = ('Show working / your-turn chip', 'Tokens / minute sparkline', 'Flash the agents chip')
+        chips = ('Working / your-turn chip', 'Activity sparkline', 'Flash when an agent needs you', "Today's spend")
         off = text(run(component='settings', data=quota_payload(), enroll=False)['tree'])
         on = text(run(component='settings', data=quota_payload())['tree'])
         for label in chips:
             self.assertNotIn(label, off)
             self.assertIn(label, on)
+        tree = run(component='settings', data=quota_payload())['tree']
+        cards = {g['props']['data-settings-card']: text(g) for g in attr(tree, 'data-settings-card')}
+        for label in chips:
+            self.assertIn(label, cards['Agent monitor'])
+            self.assertNotIn(label, cards['Status bar'])
+
+    def test_context_settings_have_their_own_group(self):
+        tree = run(component='settings', data=quota_payload(), enroll=False)['tree']
+        cards = {g['props']['data-settings-card']: text(g) for g in attr(tree, 'data-settings-card')}
+        for label in ('Context chip in status bar', 'Context warning at'):
+            self.assertIn(label, cards['Context'])
+            self.assertNotIn(label, cards['Status bar'])
+
+    def test_budget_and_notifications_live_in_agent_monitor(self):
+        off = run(component='settings', data=quota_payload(), enroll=False)['tree']
+        off_titles = [g['props']['data-settings-card'] for g in attr(off, 'data-settings-card')]
+        self.assertNotIn('Budget', off_titles)
+        self.assertNotIn('Notifications', off_titles)
+        self.assertNotIn('Budget 80% / 100%', text(off))
+        on = run(component='settings', data=quota_payload())['tree']
+        cards = {g['props']['data-settings-card']: text(g) for g in attr(on, 'data-settings-card')}
+        for label in ('Daily', 'Monthly', 'Budget 80% / 100%', 'Agent finished — your turn'):
+            self.assertIn(label, cards['Agent monitor'])
+        subs = [n['props']['data-settings-subhead'] for n in attr(on, 'data-settings-subhead')]
+        self.assertEqual(subs, ['Quota panel', 'Status bar', 'Budget', 'Notifications'])
 
     def test_monitor_rows_hidden_until_monitor_on(self):
         off = text(run(component='settings', data=quota_payload(), enroll=False)['tree'])

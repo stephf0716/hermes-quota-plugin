@@ -51,7 +51,7 @@ Antigravity (Google AI Pro)
 ### Status-bar chip
 
 - Compact chip with your **lowest remaining quota**, or every provider side by
-  side (`Status bar mode`).
+  side (`Providers shown`).
 - Hover for the full breakdown: **every provider and every window** (Session,
   Spark 5h, Spark Weekly…) with `% left` and time-to-reset.
 
@@ -74,7 +74,7 @@ Hermes sessions over it (`2 sessions ≥ 80%`). Yellow from the threshold
 - Notifications (`Context window filling up`): once per session per level
   (threshold, 90 %); a session that drops well below re-arms; clicking opens it.
 - Sidebar: `ctx 92%` joins the Quota entry while the focused chat is at 90 %+.
-- Settings ▸ Status bar: the chip switch and the threshold.
+- Settings ▸ Notifications: the chip switch (`Context chip in status bar`) and the threshold (`Context warning at`).
 
 ### Quota pane
 
@@ -89,7 +89,7 @@ icon).
 - Detail lines where the API offers them: credits, banked resets, extra limits.
 - Providers without data collapse into a quiet **"No data (n)"** section — the
   default view shows only providers with live numbers.
-- **Pane detail**: `clean` (percentage windows and balance headlines) or `dense`
+- **Detail**: `clean` (percentage windows and balance headlines) or `dense`
   (every window, reset time and detail line). Dense is the default.
 - Footer: `Checked Jan 15, 2025, 12:34:56 PM UTC · 46s old · poll 60s`,
   localized with the full date, seconds and timezone. Provider cards scroll
@@ -102,9 +102,9 @@ Everything lives in the pane's **Quota Settings** view and persists locally:
 
 | Setting | Values | Default |
 | --- | --- | --- |
-| Status bar mode | `all providers` · `worst only` | `all providers` |
-| Show status bar indicator | on · off (the Hermes status bar must also be visible: ⌘K → Toggle status bar) | on |
-| Pane detail | `clean` — rings with their reset times · `dense` — adds forecasts, history and detail lines | `dense` |
+| Providers shown | `all` · `closest to limit` | `all` |
+| Show quota in status bar | on · off (the Hermes status bar must also be visible: ⌘K → Toggle status bar) | on |
+| Detail | `clean` — rings with their reset times · `dense` — adds forecasts, history and detail lines | `dense` |
 | Show quota as | `left` — remaining capacity (`4% left`) · `used` — consumption, like the vendors' usage pages (`96% used`). Display only: sorting, colors and alerts still follow what is left | `left` |
 | Reset format | `relative` (`2h 15m (14:30)`) · `absolute` (`14:30`) | `relative` |
 | Refresh interval | 15–600 s | `600` |

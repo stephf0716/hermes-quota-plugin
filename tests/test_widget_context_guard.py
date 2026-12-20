@@ -352,7 +352,7 @@ class LiveAndNavTest(unittest.TestCase):
         self.assertEqual(seg[0]['props']['value'], '80')
         self.assertEqual([o['id'] for o in seg[0]['props']['options']], ['70', '80', '90'])
         body = text(out['tree'])
-        self.assertIn('Show context warning chip in the status bar', body)
+        self.assertIn('Context chip in status bar', body)
         self.assertIn('Context window filling up (threshold / 90%)', body)
         tr = text(run(component='settings', locale='tr')['tree'])
         self.assertIn('Bağlam uyarı eşiği', tr)

@@ -85,7 +85,7 @@ class QuotaDisplayTest(unittest.TestCase):
         settings = text(render('settings')['tree'])
         self.assertIn('Show quota as', settings)
         # First setting on the screen, above the status-bar group.
-        self.assertLess(settings.index('Show quota as'), settings.index('Show status bar indicator'))
+        self.assertLess(settings.index('Show quota as'), settings.index('Show quota in status bar'))
         self.assertEqual(settings.count('Show quota as'), 1)
         out = run(expr='(setQuotaDisplay("used"), quotaDisplayAtom.get())')
         self.assertEqual(out['value'], 'used')
