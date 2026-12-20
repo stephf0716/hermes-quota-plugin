@@ -74,7 +74,7 @@ Hermes sessions over it (`2 sessions ≥ 80%`). Yellow from the threshold
 - Notifications (`Context window filling up`): once per session per level
   (threshold, 90 %); a session that drops well below re-arms; clicking opens it.
 - Sidebar: `ctx 92%` joins the Quota entry while the focused chat is at 90 %+.
-- Settings ▸ Status bar & sidebar: the chip switch and the threshold.
+- Settings ▸ Status bar: the chip switch and the threshold.
 
 ### Quota pane
 

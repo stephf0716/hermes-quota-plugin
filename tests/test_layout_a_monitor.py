@@ -155,6 +155,22 @@ class SettingsTests(unittest.TestCase):
                       'Agent finished — your turn', 'Context window filling up'):
             self.assertIn(label, s)
 
+    def test_groups_order_panel_first_and_sidebar_separate(self):
+        tree = run(component='settings', data=quota_payload())['tree']
+        titles = [g['props']['data-settings-card'] for g in attr(tree, 'data-settings-card')]
+        self.assertEqual(titles[:3], ['Quota panel', 'Status bar', 'Sidebar'])
+        top = text(attr(tree, 'data-settings-top')[0])
+        self.assertIn('Show quota as', top)
+        self.assertIn('Refresh interval', top)
+
+    def test_agent_chips_hidden_until_monitor_on(self):
+        chips = ('Show working / your-turn chip', 'Tokens / minute sparkline', 'Flash the agents chip')
+        off = text(run(component='settings', data=quota_payload(), enroll=False)['tree'])
+        on = text(run(component='settings', data=quota_payload())['tree'])
+        for label in chips:
+            self.assertNotIn(label, off)
+            self.assertIn(label, on)
+
     def test_monitor_rows_hidden_until_monitor_on(self):
         off = text(run(component='settings', data=quota_payload(), enroll=False)['tree'])
         self.assertIn('Agent monitor', off)
