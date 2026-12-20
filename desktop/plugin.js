@@ -6963,6 +6963,21 @@ function clearDockedPane() {
 function registerDockedPane() {
 	clearDockedPane();
 	if (!CTX || !showDockedPaneAtom.get()) return;
+	// Hosts with the Overview side panel only list panes that join it through
+	// openWorkspace's tool-panel surface; a plain pane docked there is ignored.
+	if (typeof host.openWorkspace === "function") {
+		try {
+			_paneDisposer = host.openWorkspace(ID, {
+				surface: "tool-panel",
+				title: tr("paneTitle"),
+				minWidth: "300px",
+				render: () => jsx(QuotaPane, { page: false }),
+			});
+			return;
+		} catch {
+			_paneDisposer = null;
+		}
+	}
 	try {
 		_paneDisposer = CTX.register({
 			id: "pane",
