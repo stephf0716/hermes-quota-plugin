@@ -15,7 +15,7 @@
 
 Python plugins execute inside the host process; opt-in settings and timeouts are safeguards, not an OS sandbox. The extra Claude reader only accesses explicitly configured directories, uses access tokens in memory against the fixed Anthropic usage endpoint, refuses redirects, and never exchanges refresh tokens or writes Claude credentials. The primary account still uses Hermes core resolution, which may adopt or refresh an external login according to host policy. See [Hermes security](https://hermes-agent.nousresearch.com/docs/user-guide/security#borrowed-cli-logins).
 
-`CLAUDE_CONFIG_DIR` is documented by Claude Code. The credential-file layout and usage endpoint are implementation-derived, not a public stability guarantee. Linux is verified; extra Windows accounts are experimental, and extra macOS Keychain accounts are unsupported. Vendor authorization/terms and Hermes catalog admission are separate from a passing scanner. No scanner result establishes blanket safety or catalog approval.
+`CLAUDE_CONFIG_DIR` is documented by Claude Code. The credential-file layout and usage endpoint are implementation-derived, not a public stability guarantee. Linux is verified; extra Windows accounts are experimental, and extra macOS accounts are read from Claude Code's per-directory Keychain item (read-only, `security find-generic-password -w`; the item naming is implementation-derived). Vendor authorization/terms and Hermes catalog admission are separate from a passing scanner. No scanner result establishes blanket safety or catalog approval.
 
 Never copy tokens into example config, issue reports or screenshots. User-supplied account labels are included in the local quota cache.
 

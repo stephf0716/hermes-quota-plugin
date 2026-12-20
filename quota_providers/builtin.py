@@ -22,7 +22,9 @@ import math
 import os
 import re
 import stat
+import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from contextlib import contextmanager
@@ -143,11 +145,18 @@ _MAX_CREDENTIAL_BYTES = 65536
 _MAX_HTTP_BYTES = 65536
 _CLAUDE_LIMIT_REASON = "config-limit"
 _MACOS_UNSUPPORTED_DETAIL = (
-    "macOS Claude Code keeps its login in the Keychain (service "
-    "\"Claude Code-credentials\"); per-directory Keychain items are not "
-    "documented or read here. Point configDir at a directory that contains "
-    ".credentials.json, or use the default Hermes login."
+    "No Claude Code login found for this configDir: neither a "
+    ".credentials.json file nor its macOS Keychain item. Sign in once with "
+    "CLAUDE_CONFIG_DIR=<configDir> claude, or use the default Hermes login."
 )
+# macOS: Claude Code stores each config dir's login in a Keychain item named
+# "Claude Code-credentials" (default ~/.claude) or
+# "Claude Code-credentials-<first 8 hex of sha256(configDir)>" (a
+# CLAUDE_CONFIG_DIR). Implementation-derived and verified on macOS, not a
+# published contract, so a miss simply falls back to the file path.
+_KEYCHAIN_SERVICE = "Claude Code-credentials"
+_SECURITY_BIN = "/usr/bin/security"
+_KEYCHAIN_TIMEOUT_S = 5
 _ACCOUNT_TIMEOUT_DETAIL = "Shared refresh budget was spent before this account was read."
 _ACCOUNT_LIMIT_DETAIL = (
     f"Only the first {_MAX_CLAUDE_ACCOUNTS} claudeAccounts entries are read."
@@ -824,31 +833,22 @@ def _claude_accounts_setting() -> tuple[list[dict[str, Any]], bool]:
     return out, True
 
 
-def _read_claude_account_token(config_dir: str) -> tuple[Optional[str], Optional[str]]:
-    """Read-only access token from a Claude config dir, or a failure reason.
+def _read_claude_credentials_file(config_dir: str) -> tuple[Optional[dict[str, Any]], Optional[str]]:
+    """The ``claudeAiOauth`` object from ``<configDir>/.credentials.json``.
 
-    The path mirrors the installed Claude reader: ``<configDir>/.credentials.json``
-    holding ``{"claudeAiOauth": {"accessToken": "..."}}``. That layout is
-    implementation-derived from Claude Code's own reader, not a published
-    credential spec, and only the Linux form is verified here.
-
-    The file is opened once with ``O_NONBLOCK`` and the *descriptor* is fstat'd,
-    so a symlink to a FIFO/device (or a file swapped in between a path check and
-    the open) can neither block the worker thread nor be slurped without bound:
-    only a regular file of at most ``_MAX_CREDENTIAL_BYTES`` is read. The token
-    and the resolved path are never logged, returned in a reason, or cached. A
-    missing file on macOS is ``unsupported-platform`` (the login there lives in
-    a Keychain item this plugin cannot address per directory); elsewhere it is
-    ``no-credentials``.
+    Returns ``(oauth, None)``, ``(None, "missing")`` when there is no file, or
+    ``(None, "no-credentials")`` for anything unreadable. The file is opened
+    once with ``O_NONBLOCK`` and the *descriptor* is fstat'd, so a symlink to a
+    FIFO/device (or a file swapped in between a path check and the open) can
+    neither block the worker thread nor be slurped without bound: only a
+    regular file of at most ``_MAX_CREDENTIAL_BYTES`` is read.
     """
     path = Path(config_dir).expanduser() / _CLAUDE_CREDENTIALS_FILENAME
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(str(path), flags)
     except FileNotFoundError:
-        if sys.platform == "darwin":
-            return None, "unsupported-platform"
-        return None, "no-credentials"
+        return None, "missing"
     except OSError:
         return None, "no-credentials"
     try:
@@ -876,10 +876,104 @@ def _read_claude_account_token(config_dir: str) -> tuple[Optional[str], Optional
     except ValueError:
         return None, "no-credentials"
     oauth = data.get("claudeAiOauth") if isinstance(data, dict) else None
-    token = oauth.get("accessToken") if isinstance(oauth, dict) else None
-    if isinstance(token, str) and token.strip():
-        return token.strip(), None
+    if isinstance(oauth, dict):
+        return oauth, None
     return None, "no-credentials"
+
+
+
+
+def _keychain_services(config_dir: str) -> list[str]:
+    """Keychain service names Claude Code uses for this config dir, most specific first."""
+    absolute = os.path.normpath(os.path.abspath(os.path.expanduser(config_dir)))
+    digest = hashlib.sha256(absolute.encode("utf-8")).hexdigest()[:8]
+    services = [f"{_KEYCHAIN_SERVICE}-{digest}"]
+    default = os.path.normpath(os.path.abspath(os.path.expanduser("~/.claude")))
+    if absolute == default:
+        services.append(_KEYCHAIN_SERVICE)
+    return services
+
+
+def _read_claude_keychain(config_dir: str) -> Optional[dict[str, Any]]:
+    """The ``claudeAiOauth`` object from Claude Code's macOS Keychain item, or None.
+
+    Read-only (``security find-generic-password -w``); nothing is ever written
+    to the Keychain. Output is bounded, never logged, and only parsed in memory.
+    """
+    if sys.platform != "darwin":
+        return None
+    for service in _keychain_services(config_dir):
+        try:
+            done = subprocess.run(
+                [_SECURITY_BIN, "find-generic-password", "-w", "-s", service],
+                check=False, capture_output=True, timeout=_KEYCHAIN_TIMEOUT_S,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        out = done.stdout.strip() if done.returncode == 0 else b""
+        if not out or len(out) > _MAX_CREDENTIAL_BYTES * 2:
+            continue
+        try:
+            text = out.decode("utf-8")
+            # ``security -w`` prints hex when the secret has non-printables.
+            if not text.lstrip().startswith("{") and re.fullmatch(r"[0-9a-fA-F]+", text):
+                text = bytes.fromhex(text).decode("utf-8-sig")
+            data = json.loads(text)
+        except (UnicodeDecodeError, ValueError):
+            continue
+        oauth = data.get("claudeAiOauth") if isinstance(data, dict) else None
+        if isinstance(oauth, dict):
+            return oauth
+    return None
+
+
+def _oauth_token(oauth: Optional[dict[str, Any]]) -> Optional[str]:
+    token = oauth.get("accessToken") if isinstance(oauth, dict) else None
+    return token.strip() if isinstance(token, str) and token.strip() else None
+
+
+def _oauth_expiry(oauth: Optional[dict[str, Any]]) -> Optional[float]:
+    value = oauth.get("expiresAt") if isinstance(oauth, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return float(value) / 1000.0
+
+
+def _claude_account_oauth(config_dir: str) -> tuple[Optional[dict[str, Any]], Optional[str]]:
+    """The best login for a listed config dir: file and, on macOS, Keychain.
+
+    Claude Code on macOS refreshes only the Keychain copy, so a
+    ``.credentials.json`` left behind goes stale while the Keychain stays
+    current. When both exist the unexpired one with the latest ``expiresAt``
+    wins; with no expiry information the file keeps priority, as before.
+    """
+    file_oauth, reason = _read_claude_credentials_file(config_dir)
+    keychain_oauth = _read_claude_keychain(config_dir)
+    candidates = [o for o in (file_oauth, keychain_oauth) if _oauth_token(o)]
+    if not candidates:
+        if reason == "missing":
+            return None, "unsupported-platform" if sys.platform == "darwin" else "no-credentials"
+        return None, reason or "no-credentials"
+    now = time.time()
+    fresh = [o for o in candidates if (_oauth_expiry(o) or 0) > now]
+    if fresh:
+        return max(fresh, key=lambda o: _oauth_expiry(o) or 0), None
+    return candidates[0], None
+
+
+def _read_claude_account_token(config_dir: str) -> tuple[Optional[str], Optional[str]]:
+    """Read-only access token for a listed Claude config dir, or a failure reason.
+
+    Sources: ``<configDir>/.credentials.json`` (``{"claudeAiOauth":
+    {"accessToken": ...}}``, implementation-derived from Claude Code's own
+    reader) and, on macOS, Claude Code's Keychain item for that directory. The
+    token and the resolved path are never logged, returned in a reason, or
+    cached. No login on macOS is ``unsupported-platform`` (kept for
+    compatibility); elsewhere it is ``no-credentials``.
+    """
+    oauth, reason = _claude_account_oauth(config_dir)
+    token = _oauth_token(oauth)
+    return (token, None) if token else (None, reason or "no-credentials")
 
 
 def _invalid_account(entry: dict[str, Any]) -> QuotaAccount:
@@ -910,16 +1004,21 @@ def _claude_subscription_type(config_dir: str) -> Optional[str]:
     Only this one string is taken from the credentials file; the token is never
     read here. Missing, non-string or oversized values give no plan.
     """
+    oauth = None
     try:
         path = Path(config_dir).expanduser() / _CLAUDE_CREDENTIALS_FILENAME
         with open(path, "rb") as fh:
             raw = fh.read(_MAX_CREDENTIAL_BYTES + 1)
-        if len(raw) > _MAX_CREDENTIAL_BYTES:
-            return None
-        data = json.loads(raw)
+        if len(raw) <= _MAX_CREDENTIAL_BYTES:
+            data = json.loads(raw)
+            oauth = data.get("claudeAiOauth") if isinstance(data, dict) else None
     except Exception:  # noqa: BLE001 - a missing plan is not an error
-        return None
-    oauth = data.get("claudeAiOauth") if isinstance(data, dict) else None
+        oauth = None
+    if not isinstance(oauth, dict) or not isinstance(oauth.get("subscriptionType"), str):
+        try:
+            oauth = _read_claude_keychain(config_dir)
+        except Exception:  # noqa: BLE001
+            oauth = None
     value = oauth.get("subscriptionType") if isinstance(oauth, dict) else None
     if not isinstance(value, str):
         return None

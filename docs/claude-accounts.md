@@ -121,12 +121,16 @@ Platform notes — only what is proven:
   assumed for extra accounts but is **not** authoritatively verified here; a
   Windows Claude Code login may live in Windows Credential Manager or a
   DPAPI-protected store instead. Treat extra Windows accounts as experimental.
-- **macOS:** Claude Code keeps its login in the Keychain (service
-  `Claude Code-credentials`). Per-directory Keychain item naming is not
-  documented, so the plugin does **not** read the Keychain for extra accounts and
-  never asks you to export credentials by hand. A macOS extra account needs a
-  directory that contains a `.credentials.json`; otherwise its row reads
-  `unavailable (unsupported-platform)`. The default Hermes login is unaffected.
+- **macOS (verified):** Claude Code keeps each directory's login in the
+  Keychain and refreshes only that copy, so a leftover `.credentials.json` goes
+  stale. The plugin reads, never writes, the Keychain item Claude Code uses for
+  the listed directory: `Claude Code-credentials` for the default `~/.claude`,
+  `Claude Code-credentials-<first 8 hex of sha256(absolute configDir)>` for any
+  other directory (`CLAUDE_CONFIG_DIR`). This naming is implementation-derived,
+  not a published contract. When both a file and a Keychain item exist, the
+  unexpired one with the latest `expiresAt` is used. With neither, the row reads
+  `unavailable (unsupported-platform)`. macOS may ask once to let `security`
+  read the item. The default Hermes login is unaffected.
 - **Invalid / excess entries** surface as `unavailable (config-invalid)` or
   `unavailable (config-limit)` with the exact fix in the detail line — shown in
   `/quota`, the footer and the widget tooltip. Nothing is silently ignored and no
