@@ -155,6 +155,15 @@ class SettingsTests(unittest.TestCase):
                       'Agent finished — your turn', 'Context window filling up'):
             self.assertIn(label, s)
 
+    def test_monitor_rows_hidden_until_monitor_on(self):
+        off = text(run(component='settings', data=quota_payload(), enroll=False)['tree'])
+        self.assertIn('Agent monitor', off)
+        for label in ('Accounts tab', 'Burn rate, forecast and history', 'History range', 'Live refresh'):
+            self.assertNotIn(label, off)
+        on = text(run(component='settings', data=quota_payload())['tree'])
+        for label in ('Accounts tab', 'Burn rate, forecast and history', 'History range', 'Live refresh'):
+            self.assertIn(label, on)
+
 
 if __name__ == '__main__':
     unittest.main()

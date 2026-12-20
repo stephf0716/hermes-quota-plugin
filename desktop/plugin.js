@@ -5839,6 +5839,9 @@ function MonitorSettings() {
 				note: t("settingsNoteMonitor"),
 				children: [
 					jsx(SettingSwitch, { label: t("monitorEnabledLabel"), hint: t("monitorEnabledHint"), checked: enabled, onChange: (v) => setStored(MONITOR_ENABLED_KEY, !!v, monitorEnabledAtom) }, "on"),
+					// The rows below only act while the monitor is on; hide them when it is
+					// off so the card is not cluttered. Stored values are kept either way.
+					...(enabled ? [
 					jsx(SettingSwitch, { label: t("accountsTabLabel"), hint: t("accountsTabHint"), checked: accountsTab, onChange: (v) => setStored(ACCOUNTS_TAB_KEY, !!v, accountsTabAtom) }, "accounts"),
 					jsx(SettingSwitch, { label: t("quotaForecastLabel"), hint: t("quotaForecastHint"), checked: forecast, onChange: (v) => setStored(QUOTA_FORECAST_KEY, !!v, quotaForecastAtom) }, "forecast"),
 					jsx(SettingRow, {
@@ -5863,6 +5866,7 @@ function MonitorSettings() {
 							options: LIVE_INTERVAL_OPTIONS.map((n) => ({ id: String(n), label: n < 60 ? t("spanS", n) : t("spanM", n / 60) })),
 						}),
 					}, "live"),
+					] : []),
 				],
 			}),
 			jsxs(SettingsCard, {
